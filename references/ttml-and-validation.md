@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-配套 `Cargo.toml` 使用 Rust edition 2024，依赖 `serde_json = "1"`；本次核实 `ttml_processor = "=0.3.3"`。若上游升级，检查 API 与错误类型再更新。不要直接运行完整投稿机器人来做本地校验，它包含外部写入功能。
+配套 `Cargo.toml` 使用 Rust edition 2024，依赖 `serde_json = "1"`。最近一次复核使用 `ttml_processor = "=0.4.0"`。每次对照上游 `lyric_checker_bot` 实际使用的依赖、锁文件和校验器源码，仓库可能同时含多个版本。不要在本地直接运行有外部写入功能的完整机器人。
 
 ### C. 声学与体验
 

@@ -1,6 +1,6 @@
 [project]
 name = "amll-lyrics-skill"
-version = "0.1.0"
+version = "0.2.0"
 description = "An agent skill and local tools for preparing, reviewing and contributing AMLL TTML lyrics"
 readme = "README.md"
 requires-python = ">=3.11"

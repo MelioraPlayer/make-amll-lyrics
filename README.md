@@ -105,17 +105,38 @@ uv run --python 3.12 python scripts/fetch_meting.py fetch --id $amllTrackId --ou
 
 ## 脚本约定
 
+### 复听、跨音源比对和原 PR 退修
+
+从歌词和音频检查中反复遇到的几个问题出发，可以先用离线工具缩小复听范围。详见[投稿前复听与退修](references/review.md)。
+
+| 现象 | 检查方式 |
+| --- | --- |
+| 高亮结束，尾辅音还没唱完 | 对照主唱、背景和原混音，分清尾辅音、吸气及混响。同步修正单位、行与段落。 |
+| 审核行号与 XML 对不上 | 展开主行和背景行，保留原行键，用词和时间确认。 |
+| 漏了最后一声回应或后半首同一处重复 | 对照同句的全部位置。按实际唱法写独立时间，再复核代词、重复译文和故障音。 |
+| 重新保存后声部或不雅标记丢失 | 使用语义比较和仓库解析器回读，检查每个音节、声部、译文与署名。 |
+| 同名同长度的录音实际无法共轴 | 对两份有权使用的音频比较起点、中段、结尾和局部剪辑，逐项保留证据。 |
+
+```shell
+uv run --python 3.12 python scripts/review_ttml.py work/example.ttml --report work/review.json --limit 8
+```
+
+可选的 `--vocals` 接受起点对齐的 16 kHz 单声道 PCM16 WAV。比较两个本地版本时，`check_sync.py` 可通过 `uv run --no-project --with numpy` 单独运行。默认七处抽样，`--dense` 使用连续窗口。两种工具都不改歌词、不上传音频。
+
+### 通用约定
+
 - `--help` 不加载模型，也不下载权重。
 - 输出默认保护已有文件；需要覆盖时明确使用 `--force`。
 - `prepare_audio.py` 记录 LRC 声明的 offset，不自动应用；`--offset-ms` 为正表示延后歌词。
 - `align_lyrics.py --ids` 只生成所选行的报告。使用新输出目录保存局部复核；`--force` 替换整个报告而非合并。
-- `ttml_tools.py compare` 比较受支持的歌词语义；未知 TTML 扩展仍需 XML 差异和官方解析器核对。
+- `ttml_tools.py compare` 比较受支持的歌词语义，包括背景时间和逐音节不雅标记。未知 TTML 扩展仍需 XML 差异和官方解析器核对。
 - 本地 checker 不是官方验收，也不是音频对齐证明。未实际试听的内容必须明确标注。
 
 ## 开发与打包
 
 ```shell
 uv run --python 3.12 python -B -m unittest discover -s tests -v
+uv run --python 3.12 --with numpy python -B -m unittest discover -s tests -v
 uv run --python 3.12 python scripts/build_release.py --out dist
 ```
 
