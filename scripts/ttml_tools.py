@@ -91,7 +91,15 @@ def track(container, errors, warnings, label, background=False):
             previous = end
             if end - start > 8000:
                 warnings.append(f'{label}: held unit >8 seconds; inspect voice/reverb, do not auto-trim')
-            units.append({'text': value, 'start': start, 'end': end})
+            unit = {'text': value, 'start': start, 'end': end}
+            flag = child.get(f'{{{AM}}}obscene')
+            if any(local(k) == 'obscene' and k != f'{{{AM}}}obscene' for k in child.attrib):
+                errors.append(f'{label}: obscene flag outside AMLL namespace')
+            if flag in ('true', '1'):
+                unit['obscene'] = True
+            elif flag not in (None, 'false', '0'):
+                errors.append(f'{label}: invalid obscene flag {flag!r}')
+            units.append(unit)
     if background:
         text = text.strip()
         if text.startswith('(') and text.endswith(')'):
@@ -105,10 +113,20 @@ def track(container, errors, warnings, label, background=False):
         errors.append(f'{label}: empty lyric track')
     if '\n' in text or '\r' in text or '\t' in text:
         warnings.append(f'{label}: formatting whitespace in mixed text; inspect display')
-    translations = {attr(c, 'lang', ''): ''.join(c.itertext()) for c in container if attr(c, 'role') == 'x-translation'}
-    romanizations = {attr(c, 'lang', ''): ''.join(c.itertext()) for c in container if attr(c, 'role') == 'x-roman'}
-    return {'text': text, 'units': units, 'translations': translations,
-            'romanizations': romanizations, 'agent': attr(container, 'agent')}
+    result = {'text': text, 'units': units, 'translations': {},
+              'romanizations': {}, 'agent': attr(container, 'agent')}
+    for child in container:
+        field = {'x-translation': 'translations', 'x-roman': 'romanizations'}.get(attr(child, 'role'))
+        if field:
+            lang = attr(child, 'lang', '')
+            if lang in result[field]:
+                errors.append(f'{label}: duplicate {field} for {lang!r}')
+            result[field][lang] = ''.join(child.itertext())
+    if background:
+        for key in ('begin', 'end'):
+            result['start' if key == 'begin' else 'end'] = (
+                milliseconds(container.get(key)) if container.get(key) is not None else None)
+    return result
 
 
 def inspect(path, duration=None):
@@ -191,6 +209,11 @@ def inspect(path, duration=None):
         if len(backgrounds) > 1:
             warnings.append(f'{key}: multiple background containers; verify target parser support')
         row['backgrounds'] = [track(c, errors, warnings, key+' background', True) for c in backgrounds]
+        for bg in row['backgrounds']:
+            if bg['agent'] is not None and bg['agent'] not in agents:
+                errors.append(f'{key}: undefined background agent')
+            elif bg['agent'] and bg['agent'] != agent:
+                warnings.append(f'{key}: verify independent background agent survives round-trip')
         if agent in last_by_agent and row['units'] and row['units'][0]['start'] < last_by_agent[agent]:
             warnings.append(f'{key}: same-agent overlap; verify mixing or accidental backtrack')
         if row['units']:
@@ -220,6 +243,8 @@ def inspect(path, duration=None):
             if len(backgrounds) > len(row['backgrounds']):
                 errors.append(f'{key}: background translation without background track')
             for bg, bg_text in zip(row['backgrounds'], backgrounds):
+                if language in bg[field]:
+                    errors.append(f'{key}: duplicate background {field} for {language!r}')
                 value = ''.join(bg_text.itertext()).strip()
                 if value.startswith('(') and value.endswith(')'):
                     value = value[1:-1]
@@ -266,6 +291,10 @@ def export(data, output):
                 text += ')'
             node = ET.SubElement(parent, f'{{{TT}}}span', {'begin': stamp(unit['start']), 'end': stamp(unit['end'])})
             node.text = text
+            if type(unit.get('obscene', False)) is not bool:
+                raise ValueError('obscene must be a JSON boolean')
+            if unit.get('obscene'):
+                node.set(f'{{{AM}}}obscene', 'true')
             if unit.get('spaceAfter', False) and i < len(units)-1:
                 node.tail = ' '
     for row in data['lines']:
@@ -283,6 +312,9 @@ def export(data, output):
             bg_node = ET.SubElement(line, f'{{{TT}}}span', {f'{{{TM}}}role': 'x-bg',
                                      'begin': stamp(min(u['start'] for u in bg['units'])),
                                      'end': stamp(max(u['end'] for u in bg['units']))})
+            if bg.get('agent') and bg['agent'] != row['agent']:
+                raise ValueError('Independent background agent may be lost on round-trip. '
+                                 'Use a separate lyric line for a distinct voice.')
             append_units(bg_node, bg['units'], True)
         if row.get('translation') is not None or row.get('background', {}).get('translation') is not None:
             text = ET.SubElement(translation, f'{{{IT}}}text', {'for': row['id']})
@@ -317,6 +349,7 @@ def main():
     check.add_argument('file', type=Path)
     check.add_argument('--duration', type=float)
     check.add_argument('--report', type=Path)
+    check.add_argument('--force', action='store_true', help='Replace an existing report, never the source')
     build = sub.add_parser('export')
     build.add_argument('json', type=Path)
     build.add_argument('file', type=Path)
@@ -326,14 +359,20 @@ def main():
     compare.add_argument('after', type=Path)
     args = parser.parse_args()
     if args.action == 'export':
+        if args.file.resolve() == args.json.resolve():
+            parser.error('Output must not overwrite the JSON input')
         if args.file.exists() and not args.force:
             raise FileExistsError('Destination exists; use another file or explicit --force')
         report = export(json.loads(args.json.read_text(encoding='utf-8-sig')), args.file)
     elif args.action == 'check':
         _, report = inspect(args.file, args.duration)
         if args.report:
+            if args.report.resolve() == args.file.resolve() or (
+                    args.report.exists() and args.report.samefile(args.file)):
+                parser.error('Report must not overwrite the TTML input')
             args.report.parent.mkdir(parents=True, exist_ok=True)
-            args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+            with args.report.open('w' if args.force else 'x', encoding='utf-8') as output:
+                json.dump(report, output, ensure_ascii=False, indent=2)
     else:
         a, ar = inspect(args.before)
         b, br = inspect(args.after)
